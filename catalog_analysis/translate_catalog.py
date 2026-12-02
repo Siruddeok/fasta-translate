@@ -206,8 +206,18 @@ def context(seq, i, has_stop):
 
 def main():
     catalog_path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "indel_variant_catalog.csv"
-    with open(catalog_path, encoding="utf-8-sig", newline="") as f:
-        catalog = list(csv.DictReader(f))
+    if not catalog_path.is_file():
+        sys.exit(f"오류: 카탈로그 파일을 찾을 수 없음: {catalog_path} (README의 '입력 카탈로그 준비' 참고)")
+    try:
+        with open(catalog_path, encoding="utf-8-sig", newline="") as f:
+            catalog = list(csv.DictReader(f))
+    except UnicodeDecodeError:
+        sys.exit("오류: 카탈로그가 UTF-8이 아님. Excel에서는 'CSV UTF-8(쉼표로 분리)' 형식으로 저장하세요.")
+    required = ["분류", "유전자", "변이(HGVS)", "단백질 변화", "변이 종류", "영향",
+                "ClinVar 분류", "ClinVar ID"]
+    missing = [c for c in required if c not in (catalog[0] if catalog else {})]
+    if missing:
+        sys.exit(f"오류: 카탈로그에 필요한 열이 없음: {', '.join(missing)}")
     print(f"카탈로그 {len(catalog)}개 변이: {catalog_path}")
 
     transcripts = {}

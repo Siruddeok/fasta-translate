@@ -81,6 +81,11 @@ def load_variants():
     with open(HERE / "indel_protein_changes.csv", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
 
+    unknown = sorted({r["분류"] for r in rows} - set(CLASS_ORDER))
+    if unknown:
+        raise SystemExit(f"오류: 카탈로그 '분류' 열은 {', '.join(CLASS_ORDER)} 중 하나여야 함 "
+                         f"(지원하지 않는 값: {', '.join(unknown)})")
+
     variants = []
     for r in rows:
         acc = r["변이(HGVS)"].split(":")[0]
@@ -138,8 +143,9 @@ def plot_lengths(variants):
     vs = ordered(variants)
     entries = []  # 분류 제목 줄 + 변이 줄
     for c in CLASS_ORDER:
-        entries.append(("header", c))
-        entries += [("var", v) for v in vs if v["cls"] == c]
+        members = [("var", v) for v in vs if v["cls"] == c]
+        if members:  # 변이가 없는 분류는 제목 줄도 생략
+            entries += [("header", c)] + members
     n = len(entries)
     fig, ax = plt.subplots(figsize=(11, 0.34 * n + 1.6))
     bar_h = 0.56
@@ -313,8 +319,10 @@ def plot_alignments(variants):
          [v for v in changed if v["kind"] == "inframe_del"]),
     ]
     for fname, title, vs in groups:
-        fig, axes = plt.subplots(len(vs), 1, figsize=(10, 0.95 * len(vs) + 0.9))
-        for ax, v in zip(axes, vs):
+        if not vs:  # 해당 종류의 변이가 없으면 그림을 만들지 않음
+            continue
+        fig, axes = plt.subplots(len(vs), 1, figsize=(10, 0.95 * len(vs) + 0.9), squeeze=False)
+        for ax, v in zip(axes[:, 0], vs):
             draw_alignment(ax, v)
         fig.suptitle(title, x=0.01, ha="left", fontsize=11, fontweight="bold", y=0.995)
         top = 1 - 0.55 / (0.95 * len(vs) + 0.9)

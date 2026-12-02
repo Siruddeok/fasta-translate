@@ -5,15 +5,29 @@ FASTA 파일의 DNA/RNA 서열을 검증하고 아미노산으로 번역해 CSV�
 
 ## 설치
 
+Python 3.15 (Windows 11)에서 확인했습니다. 가상환경 사용을 권장합니다.
+
 ```bash
+python -m venv venv
+venv\Scripts\activate          # macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
 ```
+
+- 검증 스크립트와 카탈로그 분석은 NCBI(RefSeq)와 UniProt에서 데이터를 내려받으므로 인터넷 연결이 필요합니다.
+  `validation/`의 RefSeq 6개는 저장소에 포함되어 있어 검증 1·2는 인터넷 없이도 실행됩니다.
+- 입력 FASTA·CSV는 UTF-8로 저장해야 합니다 (Excel에서는 "CSV UTF-8(쉼표로 분리)").
+- 한글이 아닌 Windows 콘솔에서 Python 3.14 이하를 쓰면 한글 메시지 출력이 실패할 수 있습니다.
+  이때는 실행 전에 `set PYTHONUTF8=1`(PowerShell: `$env:PYTHONUTF8=1`)을 설정하세요.
 
 ## 사용법
 
 ```bash
 python fasta_translate.py input.fasta -o result.csv
+python fasta_translate.py sample.fasta -o result.csv   # 저장소의 예제로 바로 실행
 ```
+
+`sample.fasta`에는 정상 CDS, RNA, 개시 코돈 없음, 허용되지 않은 문자, T/U 혼재, 갭·N, 중복 ID 등
+검증 규칙을 확인할 수 있는 7개 서열이 들어 있습니다.
 
 | 옵션 | 설명 |
 |---|---|
@@ -74,9 +88,79 @@ python validation/build_no_start_fasta.py
 python fasta_translate.py validation/no_start_test.fasta -o validation/ns_first-atg_t1.csv --start first-atg
 ```
 
-`validation/ns_<모드>_t<유전코드>.csv`에 모드별 결과가 있습니다.
+위 명령은 결과를 `validation/ns_<모드>_t<유전코드>.csv`로 저장합니다 (저장소에는 포함하지 않음).
+
+## 변이 카탈로그 분석 (`catalog_analysis/`)
+
+ClinVar 등에서 모은 indel 변이 목록(CSV)을 받아, 각 변이를 RefSeq 전사체에 적용하고
+`fasta_translate.py`로 번역한 뒤 정상/돌연변이 단백질의 변화 양상을 표와 그림으로 정리합니다.
+
+### 1. 입력 카탈로그 준비
+
+저장소에는 카탈로그 파일이 없으므로 직접 만들어야 합니다. 기본 경로는 저장소 최상위의
+`indel_variant_catalog.csv`이며, UTF-8 CSV에 다음 열이 필요합니다.
+
+| 열 | 예시 | 비고 |
+|---|---|---|
+| `분류` | `Pathogenic` | `Pathogenic` / `VUS` / `Benign` 중 하나 (시각화에서 사용) |
+| `유전자` | `BRCA1` | UniProt 도메인 검색에 사용 |
+| `변이(HGVS)` | `NM_007294.4:c.68_69del` | 전사체 **버전 포함** |
+| `단백질 변화` | `p.Glu23fs` | 계산 결과와 대조. 없으면 `-` |
+| `변이 종류`, `영향` | `2bp 결실`, `frameshift` | 결과 표에 그대로 옮김 |
+| `ClinVar 분류`, `ClinVar ID` | `Pathogenic`, `17662` | 결과 표에 그대로 옮김 |
+
+지원하는 HGVS 표기: 단백질 코딩 전사체(`NM_`)의 `del`, `dup`, `ins<염기>`.
+좌표는 코딩(`c.68`), 5'UTR(`c.-204`), 3'UTR(`c.*772`), 인트론(`c.345+1`)을 모두 받습니다.
+치환(`c.68A>G`)과 `delins`는 지원하지 않습니다.
+
+### 2. 번역 및 비교
+
+```bash
+python catalog_analysis/translate_catalog.py [카탈로그.csv]
+```
+
+1. 카탈로그의 RefSeq 전사체를 NCBI에서 내려받습니다 (`catalog_analysis/data/`에 캐시).
+2. 변이를 mRNA 전체(5'UTR + CDS + 3'UTR)에 적용하고, 정상 CDS 시작 위치부터 mRNA 끝까지를
+   `fasta_translate.py --start first-atg`로 번역합니다.
+   frameshift가 원래 종결 코돈을 지나 3'UTR까지 읽히는 경우와, 개시 코돈이 사라져
+   하류 ATG에서 번역이 시작되는 경우도 반영됩니다.
+3. 인트론 변이는 성숙 mRNA 서열이 바뀌지 않으므로 번역하지 않습니다 (스플라이싱 영향은 예측 불가).
+4. 정상 단백질을 RefSeq에 기록된 단백질 서열과, 계산된 단백질 변화를 카탈로그 표기와 대조해 콘솔에 보고합니다.
+
+결과 파일 (`catalog_analysis/`):
+
+| 파일 | 내용 |
+|---|---|
+| `indel_protein_changes.csv` | 변이별 정상/변이 단백질 길이, 보존율, 계산된 HGVS p. 표기 (예: `p.Glu23Valfs*17`), 변화 양상 설명, 변화 지점 주변 서열, 카탈로그 대조 결과 |
+| `catalog_sequences.fasta` | 번역에 넣은 정상·돌연변이 서열 |
+| `catalog_translated.csv` | `fasta_translate.py` 출력 그대로 |
+
+### 3. 시각화
+
+```bash
+python catalog_analysis/visualize.py
+```
+
+`translate_catalog.py` 결과를 읽어 `catalog_analysis/figures/`에 저장합니다.
+
+| 파일 | 내용 |
+|---|---|
+| `1_protein_length.png` | 정상 길이를 100%로 한 막대 그래프. 남은 정상 서열 / frameshift로 바뀐 서열 / 잃어버린 부분 / in-frame 결실 위치를 구분 |
+| `2_alignment_frameshift.png`, `2_alignment_inframe.png` | 변화 지점의 정상·변이 서열 정렬. 아미노산 성질별 색, 달라진 아미노산 강조 (변이별 개별 그림은 `alignments/`) |
+| `3_domain_lollipop.png` | UniProt 도메인 지도 위 변이 위치. 색 = 분류, 모양 = 변이 종류 |
+| `domain_hits.csv` | 변이가 놓인 도메인, frameshift로 소실·절단되는 도메인 |
+
+도메인은 UniProt REST API에서 사람(9606) 검수 항목의 Domain / Zinc finger / DNA binding /
+Transmembrane 주석을 가져옵니다 (`catalog_analysis/domains.py`). UniProt 정식 서열과 RefSeq
+아이소폼이 다르면 도메인 서열을 RefSeq 단백질에서 찾아 좌표를 옮깁니다.
+
+그림의 한글은 Windows의 `Malgun Gothic` 글꼴을 사용합니다. 다른 운영체제에서는
+`visualize.py`의 `font.family`를 설치된 한글 글꼴로 바꿔야 합니다.
 
 ## 한계
 
 - 기준 서열과 비교하지 않으므로, ΔF508처럼 3의 배수 길이의 in-frame indel은 경고 없이 정상 서열로 처리됩니다.
 - `longest-orf`는 정방향 가닥만 검색합니다.
+- 카탈로그 분석의 도메인 표는 UniProt의 "Region" 주석(예: APC의 β-catenin 결합 반복,
+  RUNX1의 전사 활성화 영역)을 쓰지 않으므로, 이런 기능 영역의 소실은 "소실 도메인"에 잡히지 않습니다.
+- 서열 번역은 단백질이 얼마나 바뀌는지를 보여줄 뿐 병원성을 판정하지 않습니다.

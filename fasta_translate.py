@@ -308,11 +308,15 @@ def main():
     rows = []
     seen_ids = set()
     try:
-        for record in SeqIO.parse(input_path, "fasta"):
-            rows.append(
-                process_record(record, code, args.start, args.alt_starts, args.strict, seen_ids)
-            )
-    except (ValueError, UnicodeDecodeError) as e:
+        # 운영체제 기본 인코딩(예: 한국어 Windows의 CP949)과 무관하게 UTF-8로 읽는다
+        with open(input_path, encoding="utf-8-sig") as handle:
+            for record in SeqIO.parse(handle, "fasta"):
+                rows.append(
+                    process_record(record, code, args.start, args.alt_starts, args.strict, seen_ids)
+                )
+    except UnicodeDecodeError:
+        sys.exit("오류: FASTA 파일이 UTF-8이 아님. 메모장 등에서 UTF-8로 다시 저장하세요.")
+    except ValueError as e:
         sys.exit(f"오류: FASTA 파일을 읽을 수 없음: {e}")
 
     if not rows:
